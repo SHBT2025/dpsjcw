@@ -174,6 +174,10 @@ tbody tr:last-child td{border-bottom:none}
 .aggbar .sum{font-size:19px;font-weight:800;color:var(--est);letter-spacing:.3px}
 .aggbar .sum small{font-size:11.5px;color:var(--muted);font-weight:400;margin-left:4px}
 .aggbar .meta{font-size:11.5px;color:var(--muted)}
+.aggbar button.sum{background:none;border:0;padding:0 0 1px;font-family:inherit;display:inline-flex;align-items:baseline;cursor:pointer;border-bottom:1px dashed transparent;transition:border-color .15s}
+.aggbar button.sum:hover,.aggbar button.sum:focus-visible{border-bottom-color:var(--est)}
+.aggbar .sumhint{font-size:10.5px;color:var(--dim);margin-left:7px}
+.aggbar button.sum:hover + .sumhint{color:var(--est)}
 .aggprog{flex:1;min-width:140px;max-width:340px;height:6px;border-radius:4px;background:var(--line);overflow:hidden;position:relative}
 .aggprog i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#d97706,#fbbf24);transition:width .4s}
 .aggprog.run::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.18),transparent);animation:shim 1.4s infinite linear;background-size:200% 100%}
@@ -240,6 +244,15 @@ tbody tr:last-child td{border-bottom:none}
 .htable .mk.US{color:#7dd3fc;border-color:#38bdf855}
 .scalebox{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);height:130px;position:relative}
 .scalebox canvas{display:block;width:100%;height:100%}
+.aummodal{max-width:960px}
+.aumctl{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.aumctl .aggprog{flex:1;min-width:150px;margin:0}
+.aumctl .meta{font-size:11.5px;color:var(--muted)}
+.aumctl .bs{display:flex;gap:6px;margin-left:auto}
+.aumctl .bs .btn{padding:4px 12px;font-size:11.5px}
+.aumbox{height:340px}
+.aumnote{margin-top:9px;font-size:11px;color:var(--dim);line-height:1.75}
+.aumnote b{color:var(--muted);font-weight:600}
 .note{margin-top:14px;font-size:11px;color:var(--dim);line-height:1.8;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--est2);border-radius:8px;padding:10px 13px}
 .note b{color:var(--muted)}
 .holdbanner{background:var(--est-bg);border:1px solid #f59e0b44;color:#fcd34d;border-radius:8px;padding:10px 13px;font-size:12px;margin-bottom:10px}
@@ -421,6 +434,8 @@ body.adv-mode #advPage{display:block}
   .mhead{padding:13px 12px 10px}
   .aggbar{gap:8px;padding:8px 12px}
   .aggbar .sum{font-size:16px}
+  .aumbox{height:270px}
+  .aumctl .bs{margin-left:0}
   .aggprog{max-width:none;order:9;flex-basis:100%}
   .sortbar{gap:8px;padding:7px 10px;margin-bottom:8px}
   .sortbar .sprog{max-width:none;order:9;flex-basis:100%}
@@ -607,10 +622,37 @@ body.adv-mode #advPage{display:block}
 
 <div class="aggbar">
   <span class="lab" id="aggLab">类目总规模</span>
-  <span class="sum num" id="aggSum">—<small>亿元</small></span>
+  <button class="sum num" id="aggSum" title="点击查看该类目合计规模的季度K线走势" aria-haspopup="dialog">—<small>亿元</small></button>
+  <span class="sumhint">点击看季度走势</span>
   <div class="aggprog" id="aggProg" style="display:none"><i style="width:0%"></i></div>
   <span class="meta num" id="aggMeta">统计中…</span>
   <span class="meta" id="aggNote" style="margin-left:auto">规模口径：各基金最新季报披露（季度更新）</span>
+</div>
+
+<!-- 类目合计规模走势弹窗 -->
+<div class="scrim" id="aumScrim">
+  <div class="modal aummodal" role="dialog" aria-modal="true" aria-labelledby="aumTitle">
+    <div class="mhead">
+      <div class="t">
+        <h2 id="aumTitle">类目合计规模 · 季度K线</h2>
+        <div class="sub" id="aumSub"></div>
+      </div>
+      <button class="mclose" id="aumClose" aria-label="关闭">✕</button>
+    </div>
+    <div class="mbody">
+      <div class="aumctl">
+        <div class="aggprog" id="aumProg" style="display:none"><i style="width:0%"></i></div>
+        <span class="meta num" id="aumMeta">…</span>
+        <span class="bs">
+          <button class="btn" id="aumPause" style="display:none">暂停</button>
+          <button class="btn" id="aumResume" style="display:none">继续</button>
+          <button class="btn" id="aumRestart" style="display:none">重新扫描</button>
+        </span>
+      </div>
+      <div class="chartbox aumbox" id="aumBox"><canvas id="aumChart"></canvas><div class="ctip" id="aumTip"></div></div>
+      <div class="aumnote" id="aumNote"></div>
+    </div>
+  </div>
 </div>
 
 <!-- 基金详情弹窗 -->
@@ -666,6 +708,7 @@ body.adv-mode #advPage{display:block}
         <li>添加股票支持代码或名称联想（A股/港股/美股，最多30只）；「开始搜寻」逐基金比对<b>最新季报前十大重仓股</b>，命中越多越靠前，同数按命中占净值比合计降序，边搜边排、可随时暂停/继续/重新搜寻。</li>
         <li>命中为季报快照（报告期逐行标注），调仓滞后属固有局限；无股票持仓披露的基金计入「无股票持仓」，请求失败计入「失败」并在继续搜寻时自动重试，绝不以估算填充。</li>
         <li id="docAdvStore">扫描进度落盘于本机 data_cache/advjob_*.json，方案存于 userdata.json；重启服务或下次打开可「载入并继续」从上次进度续扫。</li>
+        <li id="docAumStore">左下角「类目总规模」数字可点击：弹出该类目<b>合计规模的季度K线</b>（各基金期末净资产按季报报告期加总，下方柱为覆盖只数）。首次点击需渐进扫描全类目规模历史，可暂停/继续/重新扫描，进度落盘于 data_cache/aumjob_*.json。</li>
       </ul>
       <h4>时效与免责</h4>
       <ul>
@@ -790,6 +833,7 @@ function applyHostedUI(){
   if(sm) sm.textContent = '场外基金 · 持仓法净值估算 · 网页版';
   $('#docStore').innerHTML = '网页版的自选与分类保存在<b>本浏览器 localStorage</b> 中，不上传服务器；清除浏览器数据或换设备会丢失。';
   $('#docAdvStore').innerHTML = '网页版扫描进度存于<b>云端实例内存</b>（实例回收后需点「继续搜寻」补扫），搜索方案保存在<b>本浏览器 localStorage</b>，不上传服务器。';
+  $('#docAumStore').innerHTML = '左下角「类目总规模」数字可点击：弹出该类目<b>合计规模的季度K线</b>（各基金期末净资产按季报报告期加总，下方柱为覆盖只数）。网页版扫描进度存于<b>云端实例内存</b>，实例回收后需重新扫描。';
   $('#docAgg').innerHTML = '规模数据为季报披露（约3个月一次）。网页版底部类目合计按<b>季报快照</b>即时汇总（快照汇总日期见底部标注），单只基金的规模/净值/行情仍为真实请求。';
 }
 function netErr(e){
@@ -1283,6 +1327,173 @@ function startAgg(){
   renderAgg(null);
   pollAgg();
 }
+
+/* ================= 类目合计规模 · 季度K线弹窗 ================= */
+let aumTimer=null, aumKeyCur='', aumView=null;
+function aumApi(action, timeout){
+  const p = Object.assign(Object.fromEntries(aggParams()), {action});
+  return HOSTED && state.group!=='all'
+    ? api('/api/aum-scan', timeout||45000, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.assign(p,{gcodes:groupCodes()}))})
+    : api('/api/aum-scan?'+new URLSearchParams(p), timeout||45000);
+}
+function aumLabel(){
+  const t=(META.types.find(x=>x.key===state.type)||{}).label||'全部类型';
+  const th=(META.themes.find(x=>x.key===state.theme)||{}).label||'全部主题';
+  const g=state.group==='all'?'':(state.group==='watch'?'自选':((catById(state.group)||{}).name||'自定义分组'));
+  return [th,t,g,state.q?`搜索“${state.q}”`:''].filter(Boolean).join(' · ');
+}
+function ensureAumChart(){
+  if(aumView) return aumView;
+  const box=$('#aumBox'), cv=$('#aumChart'), tip=$('#aumTip');
+  const ctx=cv.getContext('2d');
+  let points=[], running=false, hover=-1;
+  function render(){
+    const w=box.clientWidth,h=box.clientHeight; if(w<10) return;
+    const dpr=Math.min(window.devicePixelRatio||1,2);
+    cv.width=w*dpr; cv.height=h*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,w,h);
+    ctx.font='10px "PingFang SC","Microsoft YaHei",sans-serif';
+    if(!points.length){
+      ctx.fillStyle='#5d6a8a'; ctx.textAlign='center';
+      ctx.fillText(running?'扫描中，尚未产生报告期合计…':'该类目暂无季度规模披露数据', w/2, h/2);
+      return;
+    }
+    const padL=58,padR=14,padT=16,covH=44,padB=20,gap=16;
+    const mainH=h-padT-padB-covH-gap;
+    const vals=points.map(p=>p.sum);
+    let lo=Math.min(...vals), hi=Math.max(...vals);
+    const pad=(hi-lo)*0.1||hi*0.05||1; lo=Math.max(0,lo-pad); hi+=pad;
+    const yOf=v=>padT+mainH*(1-(v-lo)/(hi-lo));
+    const n=points.length, slot=(w-padL-padR)/n, xOf=i=>padL+(i+0.5)*slot;
+    const fmtAxis=v=>v>=10000?(v/10000).toFixed(2)+'万':v.toFixed(0);
+    ctx.strokeStyle='#1a2540'; ctx.fillStyle='#5d6a8a'; ctx.textAlign='right'; ctx.lineWidth=1;
+    for(let g=0;g<=3;g++){ const v=lo+(hi-lo)*g/3, y=yOf(v);
+      ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(w-padR,y);ctx.stroke();
+      ctx.fillText(fmtAxis(v),padL-6,y+3); }
+    const covTop=h-padB-covH, maxN=Math.max(...points.map(p=>p.n))||1;
+    ctx.strokeStyle='#151f38'; ctx.beginPath();ctx.moveTo(padL,covTop+covH);ctx.lineTo(w-padR,covTop+covH);ctx.stroke();
+    ctx.fillStyle='#5d6a8a'; ctx.textAlign='right'; ctx.fillText(maxN+'只',padL-6,covTop+8);
+    ctx.textAlign='left'; ctx.fillText('覆盖只数',padL+2,covTop-5);
+    const bw=Math.min(slot*0.5,46), step=Math.max(Math.ceil(n/8),1);
+    for(let i=0;i<n;i++){
+      const p=points[i], x=xOf(i);
+      const o=i>0?points[i-1].sum:p.sum, c=p.sum;
+      const up=c>=o, col=up?'#ff5b5b':'#22c55e';
+      const bh=covH*p.n/maxN;
+      ctx.fillStyle=i===hover?'rgba(56,189,248,.75)':'rgba(56,189,248,.32)';
+      ctx.fillRect(x-bw/2,covTop+covH-bh,bw,Math.max(bh,1));
+      const yo=yOf(o), yc=yOf(c), top=Math.min(yo,yc), body=Math.max(Math.abs(yo-yc),1.6);
+      ctx.strokeStyle=col; ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,top+body);ctx.stroke();
+      ctx.fillStyle=up?'rgba(255,91,91,.9)':'rgba(34,197,94,.9)';
+      ctx.fillRect(x-bw/2,top,bw,body);
+      if(i===hover){ ctx.strokeStyle='#e8eaf2'; ctx.strokeRect(x-bw/2-1.5,top-1.5,bw+3,body+3); }
+      ctx.fillStyle=i===hover?'#e8eaf2':'#8b96b5'; ctx.textAlign='center';
+      ctx.fillText(fmtAxis(c),x,top-5);
+      if(i%step===0||i===n-1){ ctx.fillStyle='#5d6a8a'; ctx.fillText(p.d.slice(0,7),x,h-7); }
+    }
+    ctx.strokeStyle='rgba(251,191,36,.85)'; ctx.lineWidth=1.4; ctx.beginPath();
+    points.forEach((p,i)=>{ const x=xOf(i),y=yOf(p.sum); if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y); });
+    ctx.stroke();
+  }
+  function move(ev){
+    if(!points.length) return;
+    const r=cv.getBoundingClientRect();
+    const cx=(ev.touches?ev.touches[0].clientX:ev.clientX)-r.left;
+    const w=box.clientWidth, padL=58, padR=14, n=points.length, slot=(w-padL-padR)/n;
+    if(cx<padL-6||cx>w-padR+6){ hover=-1; tip.style.display='none'; render(); return; }
+    hover=Math.max(0,Math.min(n-1,Math.floor((cx-padL)/slot)));
+    render();
+    const p=points[hover], o=hover>0?points[hover-1].sum:null;
+    const ch=o?((p.sum-o)/o*100):null;
+    tip.innerHTML=`<b>${p.d}</b> · 合计 ${fmtYi(p.sum)} 亿元`
+      +(ch!==null?` · 环比 <span style="color:${ch>=0?'#ff5b5b':'#22c55e'}">${ch>=0?'+':''}${ch.toFixed(2)}%</span>`:' · 首期')
+      +`<br>覆盖 ${p.n} 只`+(o!==null?` · 开=上期合计 ${fmtYi(o)}`:'');
+    tip.style.display='block';
+    let lx=cx+14; if(lx>w-200) lx=cx-200-14;
+    tip.style.left=Math.max(4,lx)+'px'; tip.style.top='10px';
+  }
+  function leave(){ hover=-1; tip.style.display='none'; render(); }
+  cv.addEventListener('mousemove',move);
+  cv.addEventListener('touchstart',move,{passive:true});
+  cv.addEventListener('touchmove',move,{passive:true});
+  cv.addEventListener('mouseleave',leave);
+  const ro=new ResizeObserver(()=>render()); ro.observe(box);
+  render();
+  aumView={
+    set(pts,run){ points=pts||[]; running=!!run; hover=-1; tip.style.display='none'; render(); },
+    destroy(){ ro.disconnect(); cv.removeEventListener('mousemove',move); cv.removeEventListener('touchstart',move); cv.removeEventListener('touchmove',move); cv.removeEventListener('mouseleave',leave); tip.style.display='none'; }
+  };
+  return aumView;
+}
+function renderAum(j){
+  const prog=$('#aumProg'), meta=$('#aumMeta'), pts=j.points||[];
+  if(j.running){
+    prog.style.display=''; prog.classList.add('run');
+    prog.firstElementChild.style.width=(j.total?(j.done/j.total*100):0).toFixed(1)+'%';
+    meta.textContent=`扫描中 ${j.done.toLocaleString()}/${j.total.toLocaleString()} 只 · 已得 ${pts.length} 期（合计为已扫描部分）`;
+  }else{
+    prog.classList.remove('run');
+    prog.style.display=j.idle?'none':''; prog.firstElementChild.style.width=(j.total?(j.done/j.total*100):0).toFixed(1)+'%';
+    const partial=!j.idle&&j.done<j.total;
+    meta.textContent=j.idle?'尚未扫描':partial?`已暂停 ${j.done.toLocaleString()}/${j.total.toLocaleString()} 只 · 已得 ${pts.length} 期（合计为已扫描部分）`:`${j.total.toLocaleString()} 只 · ${j.missing} 只无披露 · ${pts.length} 个报告期`+(j.failed?` · ${j.failed} 只抓取失败`:'');
+  }
+  $('#aumPause').style.display=j.running?'':'none';
+  $('#aumResume').style.display=(!j.running&&!j.idle&&j.done<j.total)?'':'none';
+  $('#aumRestart').style.display=(j.done>0&&!j.running)?'':'none';
+  $('#aumNote').innerHTML=`<b>口径</b> ${esc(j.note||'')}`
+    +(j.error?` · <span style="color:#fda4af">${esc(j.error)}</span>`:'')
+    +(HOSTED&&j.edgeNote?`<br><b>网页版</b> ${esc(j.edgeNote)}`:'')
+    +`<br><b>K线</b> 收=本期合计、开=上期合计（红涨绿跌），琥珀线=合计走势；下方柱=披露该报告期的基金只数（新基金成立晚于早期报告期时覆盖只数递增）`
+    +`<br><b>与左下角差异</b> 左下角数字为各基金<b>最新披露</b>规模加总（个别基金披露日晚于统一季报期），本图按统一报告期加总，两者口径不同、可能略有差异`;
+  ensureAumChart().set(pts, j.running);
+}
+async function pollAum(){
+  const key=aumKeyCur;
+  try{
+    const j=await aumApi('status',45000);
+    if(key!==aumKeyCur||!$('#aumScrim').classList.contains('open')) return;
+    renderAum(j);
+    if(j.running) aumTimer=setTimeout(pollAum, HOSTED?600:1500); else aumTimer=null;
+  }catch(e){
+    if(key===aumKeyCur){ $('#aumMeta').textContent='请求失败：'+e.message; aumTimer=setTimeout(pollAum,6000); }
+  }
+}
+function openAum(){
+  aumKeyCur=aggSig();
+  $('#aumSub').innerHTML=`<span>${esc(aumLabel())}</span><span class="num">单位：亿元</span>`;
+  $('#aumScrim').classList.add('open'); document.body.style.overflow='hidden';
+  renderAum({idle:true,done:0,total:0,points:[],running:false,paused:false,missing:0,failed:0,note:'合计=各基金期末净资产（亿元）按季报报告期加总'});
+  if(aumTimer){ clearTimeout(aumTimer); aumTimer=null; }
+  (async()=>{
+    try{
+      const j0=await aumApi('status',45000);
+      // 已有进度（暂停/完成）原样展示；仅从未扫过的类目自动开扫
+      if(j0.idle&&aumKeyCur===aggSig()&&$('#aumScrim').classList.contains('open')) await aumApi('start',45000);
+    }catch(e){ /* 交给 pollAum 重试并显示错误 */ }
+    if(aumKeyCur&&$('#aumScrim').classList.contains('open')) pollAum();
+  })();
+}
+function closeAum(){
+  aumKeyCur='';
+  if(aumTimer){ clearTimeout(aumTimer); aumTimer=null; }
+  $('#aumScrim').classList.remove('open');
+  if(!$('#fundScrim').classList.contains('open')&&!$('#docScrim').classList.contains('open')) document.body.style.overflow='';
+  if(aumView){ aumView.destroy(); aumView=null; }
+}
+async function aumCtl(action){
+  try{
+    const j=await aumApi(action,45000);
+    if(aumKeyCur===aggSig()&&$('#aumScrim').classList.contains('open')) renderAum(j);
+    if(j.running&&!aumTimer) aumTimer=setTimeout(pollAum, HOSTED?600:1500);
+  }catch(e){ toast('操作失败：'+e.message,'err'); }
+}
+$('#aggSum').addEventListener('click',openAum);
+$('#aumClose').addEventListener('click',closeAum);
+$('#aumScrim').addEventListener('click',ev=>{ if(ev.target===ev.currentTarget) closeAum(); });
+$('#aumPause').addEventListener('click',()=>aumCtl('stop'));
+$('#aumResume').addEventListener('click',()=>aumCtl('start'));
+$('#aumRestart').addEventListener('click',()=>aumCtl('restart'));
 
 /* ================= 排序：规模 / 费率 / 1日偏离（全市场口径，无数据排末尾） ================= */
 const SORT_KEYS = ['scale','fee','dev1'];
@@ -2156,6 +2367,7 @@ document.addEventListener('keydown',ev=>{
     if(ADV.open && $('#advSug').classList.contains('open')) advSugClose();
     else if($('#catPop').classList.contains('open')) closeCatPop();
     else if($('#catScrim').classList.contains('open')) closeCatDlg();
+    else if($('#aumScrim').classList.contains('open')) closeAum();
     else if($('#fundScrim').classList.contains('open')) closeFund();
     else if($('#docScrim').classList.contains('open')){ $('#docScrim').classList.remove('open'); document.body.style.overflow=''; }
   }

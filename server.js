@@ -23,6 +23,7 @@ const TTL = {
   kl: 20 * 60e3,          // 个股日K（含当日live bar）
   q: 60e3,                // 批量实时行情
   agg: 24 * 3600e3,       // 类目规模聚合结果
+  gm: 7 * 86400e3,        // 单基金季度净资产历史（季报披露）
   fee: 7 * 86400e3        // 费率（天天基金f10，变动极少）
 };
 
@@ -1130,6 +1131,117 @@ async function startAgg(type, theme, q, group, force) {
   return job;
 }
 
+/* ---------- 类目合计规模历史：逐基金季度净资产加总（渐进、可暂停、进度落盘） ---------- */
+const aumJobs = new Map();
+let activeAum = null, aumGen = 0;
+function aumFile(key) { return path.join(CACHE_DIR, 'aumjob_' + key + '.json'); }
+function aumLoad(key) {
+  try { const j = JSON.parse(fs.readFileSync(aumFile(key), 'utf8')); if (j && j.key === key && j.sums) return j; } catch (e) { /* 无历史进度 */ }
+  return null;
+}
+function aumSave(job) {
+  try { fs.writeFileSync(aumFile(job.key), JSON.stringify(Object.assign({}, job, { running: false }))); }
+  catch (e) { log('aum save fail', job.key, e.message); }
+}
+async function getGm(code, fresh) {
+  const c = readCache('gm_' + code, TTL.gm, fresh);
+  if (c) return c;
+  return dedup('gm_' + code, async () => {
+    const url = 'https://fundf10.eastmoney.com/FundArchivesDatas.aspx?type=jzcgm&code=' + code;
+    const txt = (await fetchRetry([url], { Referer: 'https://fundf10.eastmoney.com/gmbd_' + code + '.html' }, 4, 15000)).toString('utf8');
+    const arr = extractJsVar(txt, 'jzcgm_apidata');
+    if (!Array.isArray(arr)) throw new Error('规模历史解析失败 ' + code);
+    const pts = arr.map(p => ({ d: bjDate(Number(p[0])), yi: num(p[1]) })).filter(p => p.d && p.yi !== null && p.yi >= 0);
+    writeCache('gm_' + code, pts);   // 空数组也缓存：无披露是真实状态，不反复请求
+    return pts;
+  });
+}
+function aumPoints(job) {
+  return Object.keys(job.sums).sort().map(d => ({ d, sum: Math.round(job.sums[d].s * 100) / 100, n: job.sums[d].n }));
+}
+function aumStatus(job, list, type, theme, q, group) {
+  return {
+    key: job ? job.key : '', total: list.length, done: job ? job.done : 0,
+    running: job ? job.running : false, paused: job ? job.paused : false, idle: !job,
+    missing: job ? job.missing : 0, failed: job ? job.failedCodes.length : 0,
+    startedAt: job ? job.startedAt : 0, finishedAt: job ? (job.finishedAt || 0) : 0, error: job ? (job.error || '') : '',
+    type: type || 'all', theme: theme || 'all', q: q || '', group: group || 'all',
+    points: job ? aumPoints(job) : [],
+    note: '合计=各基金期末净资产（亿元）按季报报告期（3/6/9/12月末）加总；每根K线仅含披露该报告期的基金（覆盖只数见下方柱）'
+  };
+}
+async function aumCtl(action, type, theme, q, group) {
+  const u = await ensureUniverse(false);
+  const list = filterFunds(u, type, theme, q, groupSet(group));
+  const key = aggKey(type, theme, q, group);
+  let job = aumJobs.get(key) || aumLoad(key);
+  if (action === 'status') return aumStatus(job, list, type, theme, q, group);
+  if (action === 'stop') {
+    if (job) { job.paused = true; job.cancel = true; job.running = false; aumSave(job); }
+    return aumStatus(job, list, type, theme, q, group);
+  }
+  const codes = list.map(f => f.code);
+  if (!job || action === 'restart' || job.total !== codes.length) {
+    job = {
+      key, total: codes.length, codes, cursor: 0, pass: 1, done: 0, sums: {}, missing: 0, failedCodes: [],
+      startedAt: Date.now(), finishedAt: 0, running: true, paused: false, cancel: false, error: ''
+    };
+  } else {
+    job.running = true; job.paused = false; job.cancel = false; job.error = '';
+  }
+  if (aumJobs.size > 4) for (const k of aumJobs.keys()) { if (k !== key) aumJobs.delete(k); }
+  aumJobs.set(key, job);
+  if (activeAum && activeAum !== job && activeAum.running) { activeAum.cancel = true; activeAum.running = false; activeAum.paused = true; aumSave(activeAum); }
+  activeAum = job;
+  const myGen = ++aumGen;
+  const finished = job.cursor >= job.codes.length && (job.pass >= 2 || !job.failedCodes.length);
+  if (!finished) {
+    job.finishedAt = 0;
+    (async () => {
+      let lastSave = 0;
+      while (aumGen === myGen && !job.cancel && !job.paused) {
+        if (job.cursor >= job.codes.length) {
+          if (job.pass === 1 && job.failedCodes.length) {
+            job.pass = 2; job.codes = job.failedCodes.slice(); job.cursor = 0;
+            log('aum pass2 retry', job.key, job.codes.length);
+            continue;
+          }
+          break;
+        }
+        await new Promise(r => setImmediate(r));   // 只让出微任务队列；并发上限交给 fetchRetry 的闸，避免被其他后台扫描长期占闸而饿死
+        const batch = job.codes.slice(job.cursor, job.cursor + 12);
+        const rs = await Promise.all(batch.map(c => getGm(c, false).catch(e => ({ error: e.message }))));
+        for (let i = 0; i < batch.length; i++) {
+          const code = batch[i], pts = rs[i];
+          const fi = job.failedCodes.indexOf(code);
+          if (Array.isArray(pts)) {
+            if (fi >= 0) job.failedCodes.splice(fi, 1);
+            if (job.pass === 1) job.done++;
+            if (!pts.length) { job.missing++; continue; }
+            for (const p of pts) {
+              // 接口混有成立/转型等不定期快照日，加总只取季报报告期，否则走势会被非季度点扭曲
+              if (!/-(03-31|06-30|09-30|12-31)$/.test(p.d)) continue;
+              const s = job.sums[p.d] || (job.sums[p.d] = { s: 0, n: 0 });
+              s.s += p.yi; s.n++;
+            }
+          } else {
+            if (fi < 0) job.failedCodes.push(code);
+            if (job.pass === 1) job.done++;
+          }
+        }
+        job.cursor += batch.length;
+        if (Date.now() - lastSave > 3000) { lastSave = Date.now(); aumSave(job); }
+      }
+      if (aumGen === myGen) {
+        job.running = false; job.paused = job.cancel; job.finishedAt = Date.now();
+        aumSave(job);
+        log('aum scan done', job.key, job.done, '/', job.total, Object.keys(job.sums).length, '期');
+      }
+    })().catch(e => { job.running = false; job.error = e.message; aumSave(job); log('aum scan fail', e.message); });
+  } else { job.running = false; job.finishedAt = job.finishedAt || Date.now(); }
+  return aumStatus(job, list, type, theme, q, group);
+}
+
 /* ---------- 1日偏离全市场扫描（排序用：渐进、可暂停、结果落盘缓存） ---------- */
 const devJobs = new Map();
 let activeDev = null;
@@ -1389,6 +1501,10 @@ const server = http.createServer(async (req, res) => {
       let job = aggJobs.get(key);
       if (!job || (!job.running && (job.cancel || job.error || job.done < job.total || sp.get('fresh') === '1'))) job = await startAgg(sp.get('type'), sp.get('theme'), sp.get('q'), group);
       return sendJson(res, job);
+    }
+    if (p === '/api/aum-scan') {
+      const sp = u.searchParams;
+      return sendJson(res, await aumCtl(sp.get('action') || 'status', sp.get('type'), sp.get('theme'), sp.get('q'), sp.get('group') || 'all'));
     }
     if (p === '/api/dev1-scan') {
       const sp = u.searchParams;
